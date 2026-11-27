@@ -52,6 +52,9 @@ import {
   CreateRateDto,
   UpdateRateDto,
   RateQueryDto,
+  BulkAdjustRatesDto,
+  BulkRateMode,
+  BulkAdjustRatesResponse,
   SubmitTradeDto,
   ReviewTradeDto,
   TradeQueryDto,
@@ -644,6 +647,102 @@ export class GiftCardsService implements OnModuleInit {
     }
 
     return rate;
+  }
+
+  /**
+   * Bulk-adjust many rate rows (value-bands) in one operation.
+   *
+   * Lets an admin move the market across lots of categories at once instead of
+   * editing each rate by hand: pick the affected rate rows, then apply one of
+   *   - ADD:     oldRate + value       (value may be negative, e.g. -5)
+   *   - PERCENT: oldRate * (1+value/100) (e.g. +1.2% or -8%)
+   *   - SET:     value                 (force all selected to one rate)
+   *
+   * `dryRun` computes and returns the old->new preview WITHOUT writing, so the
+   * UI can show a confirmation before the money-critical change is committed.
+   * The real write runs inside a transaction so it is all-or-nothing.
+   */
+  async bulkAdjustRates(
+    dto: BulkAdjustRatesDto,
+  ): Promise<BulkAdjustRatesResponse> {
+    const { mode, value, dryRun } = dto;
+
+    if (mode === BulkRateMode.SET && value < 0) {
+      throw new BadRequestException('SET value must be zero or greater');
+    }
+
+    // De-duplicate and validate the requested ids.
+    const uniqueIds = Array.from(new Set(dto.rateIds));
+    const objectIds = uniqueIds
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id));
+    if (objectIds.length === 0) {
+      throw new BadRequestException('No valid rate IDs provided');
+    }
+
+    // Only adjust ACTIVE rates — never silently touch archived ones.
+    const rates = await this.rateModel.find({
+      _id: { $in: objectIds },
+      status: RateStatus.ACTIVE,
+    });
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const items = rates.map((r) => {
+      let next: number;
+      if (mode === BulkRateMode.ADD) next = r.rate + value;
+      else if (mode === BulkRateMode.PERCENT) next = r.rate * (1 + value / 100);
+      else next = value; // SET
+      next = Math.max(0, round2(next)); // a rate can never go negative
+      return {
+        id: String(r._id),
+        categoryId: String(r.categoryId),
+        minValue: r.minValue,
+        maxValue: r.maxValue,
+        oldRate: r.rate,
+        newRate: next,
+      };
+    });
+
+    // Rows whose value actually changes (SET to the same number is a no-op).
+    const changed = items.filter((it) => it.newRate !== it.oldRate);
+
+    if (dryRun) {
+      return {
+        dryRun: true,
+        matched: rates.length,
+        modified: changed.length,
+        items,
+      };
+    }
+
+    if (changed.length > 0) {
+      const session = await this.connection.startSession();
+      try {
+        await session.withTransaction(async () => {
+          await this.rateModel.bulkWrite(
+            changed.map((it) => ({
+              updateOne: {
+                filter: { _id: new Types.ObjectId(it.id) },
+                update: { $set: { rate: it.newRate } },
+              },
+            })),
+            { session, ordered: true },
+          );
+        });
+      } finally {
+        await session.endSession();
+      }
+      this.logger.log(
+        `Bulk rate adjust: mode=${mode} value=${value} changed ${changed.length}/${rates.length} rates`,
+      );
+    }
+
+    return {
+      dryRun: false,
+      matched: rates.length,
+      modified: changed.length,
+      items,
+    };
   }
 
   /**

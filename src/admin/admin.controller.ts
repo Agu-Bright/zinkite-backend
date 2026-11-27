@@ -63,6 +63,7 @@ import {
   CategoryQueryDto,
   CreateRateDto,
   UpdateRateDto,
+  BulkAdjustRatesDto,
   RateQueryDto,
   ReviewTradeDto,
   TradeQueryDto,
@@ -456,6 +457,17 @@ export class AdminController {
   @ApiResponse({ status: 404, description: "Rate not found" })
   async updateRate(@Param("id") id: string, @Body() dto: UpdateRateDto) {
     return this.giftCardsService.updateRate(id, dto);
+  }
+
+  @Post("giftcards/rates/bulk-adjust")
+  @RequireAnyPermission("giftcards.rates.update", "giftcards.rates.manage")
+  @ApiOperation({
+    summary:
+      "Bulk-adjust many rates at once (+/- amount, +/- %, or set). Use dryRun for a preview.",
+  })
+  @ApiResponse({ status: 200, description: "Preview or applied result" })
+  async bulkAdjustRates(@Body() dto: BulkAdjustRatesDto) {
+    return this.giftCardsService.bulkAdjustRates(dto);
   }
 
   @Delete("giftcards/rates/:id")

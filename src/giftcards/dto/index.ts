@@ -216,6 +216,84 @@ export class UpdateRateDto extends PartialType(CreateRateDto) {
   status?: RateStatus;
 }
 
+/**
+ * How a bulk adjustment transforms each selected rate.
+ * - ADD:     newRate = oldRate + value        (value may be negative, e.g. -5)
+ * - PERCENT: newRate = oldRate * (1 + value/100)  (e.g. +1.2 or -8)
+ * - SET:     newRate = value                  (force all selected to one value)
+ */
+export enum BulkRateMode {
+  ADD = 'ADD',
+  PERCENT = 'PERCENT',
+  SET = 'SET',
+}
+
+export class BulkAdjustRatesDto {
+  @ApiProperty({
+    description: 'IDs of the rate rows (value-bands) to adjust',
+    type: [String],
+    example: ['663b1f...', '663b20...'],
+  })
+  @IsArray()
+  @IsMongoId({ each: true })
+  rateIds: string[];
+
+  @ApiProperty({ description: 'Adjustment mode', enum: BulkRateMode })
+  @IsEnum(BulkRateMode)
+  mode: BulkRateMode;
+
+  @ApiProperty({
+    description:
+      'Adjustment value. ADD/PERCENT may be negative (reduce); SET must be >= 0. Interpreted per `mode`.',
+    example: 10,
+  })
+  @IsNumber()
+  value: number;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, returns the computed old->new preview WITHOUT writing any change.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
+export class BulkAdjustRateItem {
+  @ApiProperty()
+  id: string;
+
+  @ApiProperty()
+  categoryId: string;
+
+  @ApiProperty()
+  minValue: number;
+
+  @ApiProperty()
+  maxValue: number;
+
+  @ApiProperty()
+  oldRate: number;
+
+  @ApiProperty()
+  newRate: number;
+}
+
+export class BulkAdjustRatesResponse {
+  @ApiProperty({ description: 'Whether this was a preview-only run' })
+  dryRun: boolean;
+
+  @ApiProperty({ description: 'How many of the requested rates were found' })
+  matched: number;
+
+  @ApiProperty({ description: 'How many rates were (or would be) changed' })
+  modified: number;
+
+  @ApiProperty({ type: [BulkAdjustRateItem] })
+  items: BulkAdjustRateItem[];
+}
+
 export class RateQueryDto extends PaginationDto {
   @ApiPropertyOptional({ description: 'Filter by category ID' })
   @IsOptional()
