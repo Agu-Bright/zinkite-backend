@@ -55,6 +55,8 @@ import {
   BulkAdjustRatesDto,
   BulkRateMode,
   BulkAdjustRatesResponse,
+  BulkSetRatesDto,
+  BulkSetRatesResponse,
   SubmitTradeDto,
   ReviewTradeDto,
   TradeQueryDto,
@@ -743,6 +745,62 @@ export class GiftCardsService implements OnModuleInit {
       modified: changed.length,
       items,
     };
+  }
+
+  /**
+   * Bulk "set" — apply an explicit new rate to each listed row in one atomic
+   * transaction. Powers the admin "edit many rates, Save once" flow. Only
+   * ACTIVE rates are touched; unchanged rows are skipped.
+   */
+  async bulkSetRates(dto: BulkSetRatesDto): Promise<BulkSetRatesResponse> {
+    const target = new Map<string, number>();
+    for (const it of dto.items) {
+      if (Types.ObjectId.isValid(it.id) && Number.isFinite(it.rate)) {
+        target.set(it.id, it.rate);
+      }
+    }
+    if (target.size === 0) {
+      throw new BadRequestException('No valid rates provided');
+    }
+
+    const objectIds = Array.from(target.keys()).map(
+      (id) => new Types.ObjectId(id),
+    );
+    const rates = await this.rateModel.find({
+      _id: { $in: objectIds },
+      status: RateStatus.ACTIVE,
+    });
+
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const items = rates.map((r) => {
+      const next = Math.max(0, round2(target.get(String(r._id)) ?? r.rate));
+      return { id: String(r._id), oldRate: r.rate, newRate: next };
+    });
+    const changed = items.filter((it) => it.newRate !== it.oldRate);
+
+    if (changed.length > 0) {
+      const session = await this.connection.startSession();
+      try {
+        await session.withTransaction(async () => {
+          await this.rateModel.bulkWrite(
+            changed.map((it) => ({
+              updateOne: {
+                filter: { _id: new Types.ObjectId(it.id) },
+                update: { $set: { rate: it.newRate } },
+              },
+            })),
+            { session, ordered: true },
+          );
+        });
+      } finally {
+        await session.endSession();
+      }
+      this.logger.log(
+        `Bulk set rates: changed ${changed.length}/${rates.length}`,
+      );
+    }
+
+    return { matched: rates.length, modified: changed.length, items };
   }
 
   /**

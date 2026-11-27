@@ -16,6 +16,8 @@ import {
   MinLength,
   MaxLength,
   IsMongoId,
+  ValidateNested,
+  ArrayNotEmpty,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { BrandStatus } from '../schemas/gift-card-brand.schema';
@@ -292,6 +294,43 @@ export class BulkAdjustRatesResponse {
 
   @ApiProperty({ type: [BulkAdjustRateItem] })
   items: BulkAdjustRateItem[];
+}
+
+/**
+ * Bulk "set" — the admin types a new rate for each row and saves them all in
+ * one call (instead of save-one-at-a-time). Each item is an explicit value.
+ */
+export class BulkSetRateItemDto {
+  @ApiProperty({ description: 'Rate row ID' })
+  @IsMongoId()
+  id: string;
+
+  @ApiProperty({ description: 'New exchange rate (NGN per 1 unit)', example: 1460 })
+  @IsNumber()
+  @Min(0)
+  rate: number;
+}
+
+export class BulkSetRatesDto {
+  @ApiProperty({ type: [BulkSetRateItemDto] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ValidateNested({ each: true })
+  @Type(() => BulkSetRateItemDto)
+  items: BulkSetRateItemDto[];
+}
+
+export class BulkSetRateResultItem {
+  @ApiProperty() id: string;
+  @ApiProperty() oldRate: number;
+  @ApiProperty() newRate: number;
+}
+
+export class BulkSetRatesResponse {
+  @ApiProperty() matched: number;
+  @ApiProperty() modified: number;
+  @ApiProperty({ type: [BulkSetRateResultItem] })
+  items: BulkSetRateResultItem[];
 }
 
 export class RateQueryDto extends PaginationDto {

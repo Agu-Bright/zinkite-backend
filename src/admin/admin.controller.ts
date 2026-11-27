@@ -64,6 +64,7 @@ import {
   CreateRateDto,
   UpdateRateDto,
   BulkAdjustRatesDto,
+  BulkSetRatesDto,
   RateQueryDto,
   ReviewTradeDto,
   TradeQueryDto,
@@ -468,6 +469,16 @@ export class AdminController {
   @ApiResponse({ status: 200, description: "Preview or applied result" })
   async bulkAdjustRates(@Body() dto: BulkAdjustRatesDto) {
     return this.giftCardsService.bulkAdjustRates(dto);
+  }
+
+  @Post("giftcards/rates/bulk-set")
+  @RequireAnyPermission("giftcards.rates.update", "giftcards.rates.manage")
+  @ApiOperation({
+    summary: "Set an explicit new rate for many rows at once (edit many, save once).",
+  })
+  @ApiResponse({ status: 200, description: "Applied result" })
+  async bulkSetRates(@Body() dto: BulkSetRatesDto) {
+    return this.giftCardsService.bulkSetRates(dto);
   }
 
   @Delete("giftcards/rates/:id")
